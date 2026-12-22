@@ -28,9 +28,9 @@ test('sunrise and sunset match the published times for Berlin, 21 December 2026'
 test('the blend adds up and moves gently, slot by slot, all year', async () => {
   let widest = 0
   for (let day = 0; day < 365; day += 7) {
-    let last = blendOf(sunAt(Date.UTC(2026, 0, 1 + day), 31.9, 35))
+    let last = blendOf(sunAt(Date.UTC(2026, 0, 1 + day), 30, 31.2))
     for (let slot = 1; slot <= 96; slot++) {
-      const blend = blendOf(sunAt(Date.UTC(2026, 0, 1 + day) + slot * SLOT, 31.9, 35))
+      const blend = blendOf(sunAt(Date.UTC(2026, 0, 1 + day) + slot * SLOT, 30, 31.2))
       expect(Math.abs(blend.dawn + blend.day + blend.dusk + blend.night - 1) < 1e-9).toBe(true)
       for (const phase of ['dawn', 'day', 'dusk', 'night'] as const) {
         widest = Math.max(widest, Math.abs(blend[phase] - last[phase]))
@@ -42,7 +42,7 @@ test('the blend adds up and moves gently, slot by slot, all year', async () => {
 })
 
 test('the main times of day fall where a person would say in winter', async () => {
-  const at = (hour: number, minute = 0) => phaseOf(blendOf(sunAt(Date.UTC(2026, 11, 21, hour - 2, minute), 31.9, 35)))
+  const at = (hour: number, minute = 0) => phaseOf(blendOf(sunAt(Date.UTC(2026, 11, 21, hour - 2, minute), 30, 31.2)))
   expect(at(2)).toBe('night')
   expect(at(6, 35)).toBe('dawn')
   expect(at(12)).toBe('day')
@@ -59,7 +59,7 @@ test('the moon is new at solar eclipses and full at lunar ones', async () => {
 })
 
 test('the moon keeps one shape from dusk to dawn, and moves on by the next night', async () => {
-  const at = (day: number, hour: number) => moonAt(Date.UTC(2026, 11, day, hour), 31.9, 35).age
+  const at = (day: number, hour: number) => moonAt(Date.UTC(2026, 11, day, hour), 30, 31.2).age
   expect(at(22, 15)).toBe(at(23, 4))
   expect(at(23, 15) > at(22, 15)).toBe(true)
 })
@@ -96,6 +96,8 @@ test('a reading lasts three hours, then the sky is clear', async () => {
 test('the /sky words', async () => {
   expect(parseCommand('  ')).toEqual({ kind: 'status' })
   expect(parseCommand('auto')).toEqual({ kind: 'auto' })
+  expect(parseCommand('place New York')).toEqual({ kind: 'place', query: 'New York' })
+  expect(parseCommand(' PLACE ')).toEqual({ kind: 'place', query: '' })
   expect(parseCommand('OFF')).toEqual({ kind: 'off' })
   expect(parseCommand('dusk rain')).toEqual({ kind: 'preview', phase: 'dusk', condition: 'rain' })
   expect(parseCommand('Snowy, Night')).toEqual({ kind: 'preview', phase: 'night', condition: 'snow' })

@@ -2,17 +2,18 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 const MINUTE = 60_000
-// 21 December 2026, 12:00 in Israel.
+// 21 December 2026, 12:00 in Cairo.
 const NOON = Date.UTC(2026, 11, 21, 10)
-const PLACE = '31.9,35'
+const PLACE = '30,31.2'
+const CAIRO = { name: 'Cairo', latitude: 30, longitude: 31.2 }
 const RAIN = { at: NOON - 10 * MINUTE, code: 61, cloud: 100, visibility: 9000, dust: 5, place: PLACE }
 
-type Answer = { weather?: string; air?: string; status?: number; isDown?: boolean }
+type Answer = { search?: string; weather?: string; air?: string; status?: number; isDown?: boolean }
 
 /** What sits beneath the mod: a clock, a store, the weather service and the app. */
-const world = (on: On, { now = NOON, entries = {}, answer = {} as Answer } = {}) => {
+const world = (on: On, { now = NOON, entries = {} as Record<string, unknown>, answer = {} as Answer } = {}) => {
   const clock = mock.clock(on, { now })
-  mock.store(on, entries)
+  mock.store(on, { place: CAIRO, ...entries } as never)
   const asked: string[] = []
   const themes: any[] = []
   const cleared = { count: 0 }
@@ -32,7 +33,7 @@ const world = (on: On, { now = NOON, entries = {}, answer = {} as Answer } = {})
     asked.push(e.url)
     if (service.isDown) throw new Error('offline')
     const status = service.status ?? 200
-    const text = e.url.includes('air-quality')
+    const text = e.url.includes('geocoding') ? (service.search ?? '{}') : e.url.includes('air-quality')
       ? (service.air ?? '{"current":{"dust":3}}')
       : (service.weather ?? '{"current":{"weather_code":61,"cloud_cover":100,"visibility":9000}}')
     return { value: { status, ok: status < 400, headers: {}, text } }
@@ -61,15 +62,15 @@ test('it starts from the stored reading, dark, and asks nothing while that is fr
   expect(asked.length).toBe(0)
 })
 
-test('it asks once per half hour, sending only the rounded place', { options: { latitude: 31.89876, longitude: 35.01234 } }, async ($, on) => {
+test('it asks once per half hour, sending only the rounded place', async ($, on) => {
   const { clock, asked } = world(on)
   await $.session.start(START)
   expect(asked.length).toBe(0)
   await clock.advance(1000)
   expect(asked.length).toBe(2)
   for (const url of asked) {
-    expect(url.includes('latitude=31.9&longitude=35&')).toBe(true)
-    expect(/31\.89|35\.01|Modi/.test(url)).toBe(false)
+    expect(url.includes('latitude=30&longitude=31.2&')).toBe(true)
+    expect(/Cairo/.test(url)).toBe(false)
   }
   expect(await alt($)).toBe('A quiet sky: rain')
   await clock.advance(25 * MINUTE)
@@ -79,7 +80,7 @@ test('it asks once per half hour, sending only the rounded place', { options: { 
 })
 
 test('a session that finds another one asking does not ask too', async ($, on) => {
-  const { clock, asked } = world(on, { entries: { claim: NOON - 1000 } })
+  const { clock, asked } = world(on, { entries: { claim: { at: NOON - 1000, key: PLACE } } })
   await $.session.start(START)
   await clock.advance(1000)
   expect(asked.length).toBe(0)
@@ -126,7 +127,7 @@ test('/sky previews, goes back, turns off, and refuses words it does not know', 
   await $.session.start(START)
   const sky = async (args: string) => (await $.command.run({ command: 'sky', args } as never)).text ?? ''
 
-  expect((await sky('')).startsWith("Modi'in: day, rain. Weather checked 10 minutes ago.")).toBe(true)
+  expect((await sky('')).startsWith("Cairo: day, rain. Weather checked 10 minutes ago.")).toBe(true)
   expect(await sky('dusk snow')).toBe('Preview: dusk, snow. /sky auto goes back to the live weather.')
   expect(await alt($)).toBe('A quiet sky: snow')
   await clock.advance(20 * MINUTE)
@@ -136,7 +137,7 @@ test('/sky previews, goes back, turns off, and refuses words it does not know', 
   expect((await sky('dusk hail')).startsWith('"hail" isn\'t a time or weather I know.')).toBe(true)
   expect(themes.length).toBe(before)
 
-  expect((await sky('auto')).startsWith("Modi'in: day, rain.")).toBe(true)
+  expect((await sky('auto')).startsWith("Cairo: day, rain.")).toBe(true)
   expect(await alt($)).toBe('A quiet sky: rain')
 
   await sky('off')
@@ -147,4 +148,60 @@ test('/sky previews, goes back, turns off, and refuses words it does not know', 
   expect(asked.length).toBe(sent)
   await sky('auto')
   expect(themes.length).toBe(set + 1)
+})
+
+const BERLIN = JSON.stringify({ results: [
+  { name: 'Berlin', admin1: 'State of Berlin', country: 'Germany', latitude: 52.52437, longitude: 13.41053, population: 3426354 },
+  { name: 'Berlin Airport', admin1: 'State of Berlin', country: 'Germany', latitude: 52.3, longitude: 13.5 },
+  { name: 'Berlin', admin1: 'New Hampshire', country: 'United States', latitude: 44.46867, longitude: -71.18508, population: 9367 },
+] })
+const skyOf = ($: any) => async (args: string) => (await $.command.run({ command: 'sky', args } as never)).text ?? ''
+
+test('/sky place finds a town, keeps it rounded, and asks for its weather at once', async ($, on) => {
+  const { asked } = world(on, { entries: { reading: RAIN, claim: { at: NOON - 1000, key: PLACE } }, answer: { search: BERLIN, weather: '{"current":{"weather_code":3}}' } })
+  await $.session.start(START)
+  const sky = skyOf($)
+  await sky('dusk snow')
+  const said = await sky('place Berlin')
+  expect(said.startsWith('Place set to Berlin, State of Berlin, Germany. If you meant another, try /sky place Berlin, New Hampshire.')).toBe(true)
+  expect(said.includes('Berlin: day, overcast.')).toBe(true)
+  expect(asked.length).toBe(3)
+  expect(asked[0]!.includes('search?name=Berlin&')).toBe(true)
+  expect(asked[1]!.includes('latitude=52.5&longitude=13.4&')).toBe(true)
+  expect(await alt($)).toBe('A quiet sky: overcast')
+  expect((await sky('place')).startsWith('The sky is for Berlin.')).toBe(true)
+})
+
+test('/sky place takes coordinates without searching, and refuses what it cannot use', async ($, on) => {
+  const { asked, service } = world(on, { entries: { reading: RAIN } })
+  await $.session.start(START)
+  const sky = skyOf($)
+  expect((await sky('place 95, 13')).startsWith('Those coordinates are off the map.')).toBe(true)
+  expect((await sky('place Nowhere')).startsWith('No place called "Nowhere" was found')).toBe(true)
+  service.isDown = true
+  expect((await sky('place Berlin')).startsWith("The place search didn't answer")).toBe(true)
+  expect((await sky('place')).startsWith('The sky is for Cairo.')).toBe(true)
+  service.isDown = false
+  const before = asked.length
+  expect((await sky('place -33.8688, 151.2093')).startsWith('Place set to -33.9, 151.2.')).toBe(true)
+  expect(asked.slice(before).some(url => url.includes('geocoding'))).toBe(false)
+})
+
+test('with no place set, or a broken one, it asks for no weather and says how to set one', async ($, on) => {
+  const { clock, asked } = world(on, { entries: { place: { name: 'x', latitude: 'north' } } })
+  await $.session.start(START)
+  await clock.advance(60 * MINUTE)
+  expect(asked.length).toBe(0)
+  expect(await alt($)).toBe('A quiet sky: clear')
+  expect((await skyOf($)('')).startsWith('No place is set, so this is the daylight in Greenwich')).toBe(true)
+})
+
+test('a theme turned off stays off when the place changes', async ($, on) => {
+  const { themes } = world(on, { entries: { reading: RAIN }, answer: { search: BERLIN } })
+  await $.session.start(START)
+  const sky = skyOf($)
+  await sky('off')
+  const set = themes.length
+  expect((await sky('place Berlin')).includes('The sky theme is off')).toBe(true)
+  expect(themes.length).toBe(set)
 })

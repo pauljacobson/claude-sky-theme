@@ -1,26 +1,6 @@
 {
   "name": "sky-theme",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A dark theme with a quiet moving sky that follows your local weather and the sun",
-  "types": "./types/index.d.ts",
-  "userConfig": {
-    "place": {
-      "type": "string",
-      "title": "Place name",
-      "description": "Shown by /sky. It is never sent anywhere.",
-      "default": "Modi'in"
-    },
-    "latitude": {
-      "type": "number",
-      "title": "Latitude",
-      "description": "Rounded to one decimal place before it is sent to Open-Meteo for the weather.",
-      "default": 31.9
-    },
-    "longitude": {
-      "type": "number",
-      "title": "Longitude",
-      "description": "Rounded to one decimal place before it is sent to Open-Meteo for the weather.",
-      "default": 35.0
-    }
-  }
+  "types": "./types/index.d.ts"
 }

@@ -23,18 +23,26 @@ A dark theme for Claude Desktop with a quiet, moving sky behind the chat. It fol
 | --- | --- |
 | `/sky` | Says what is showing and when the weather was last checked |
 | `/sky dusk rain` | Previews a time of day, a kind of weather, or both |
+| `/sky place Berlin` | Sets where the sky is for, by name or by coordinates such as `52.5, 13.4` |
+| `/sky place` | Says which place is set |
 | `/sky auto` | Goes back to the live sky |
 | `/sky off` | Turns the theme off in this session |
 
 Times: `dawn`, `day`, `dusk`, `night`. Weather: `clear`, `partly`, `cloud`, `rain`, `storm`, `fog`, `dust`, `snow`. Some everyday words work too, such as `sunset`, `overcast` and `partly cloudy`.
 
-## Settings
+## Setting your place
 
-The plugin has three settings: a place name, a latitude and a longitude. Their defaults are in `.claude-plugin/plugin.json`.
+Run `/sky place` with the name of your town. It is remembered for every session, and other open sessions follow within about five minutes.
+
+If several towns share the name, the reply says which one was picked and how to ask for another, such as `/sky place Berlin, New Hampshire`. If nothing is found, try the English name.
+
+Until a place is set, the theme shows the daylight in Greenwich with no weather.
 
 ## Privacy
 
-The weather comes from [Open-Meteo](https://open-meteo.com), checked about every 30 minutes. The only personal detail in the request is the latitude and longitude, rounded to one decimal place (about 10 km). The place name is never sent. The Sun and Moon are worked out on this computer.
+The weather comes from [Open-Meteo](https://open-meteo.com), checked about every 30 minutes once a place is set. The request holds your latitude and longitude, rounded to one decimal place (about 10 km).
+
+A place name you type is sent to Open-Meteo's place search once, when you run the command. To avoid that, give coordinates instead. Only the name and the rounded coordinates are kept, on this computer. The Sun and Moon are worked out here too.
 
 If the weather can't be checked, the last reading is used for up to three hours, and then the sky shows as clear.
 
@@ -44,6 +52,7 @@ If the weather can't be checked, the last reading is used for up to three hours,
 | --- | --- |
 | `hooks/register.tsx` | Starts the theme, checks the weather and answers `/sky` |
 | `hooks/sky.ts` | Works out the Sun, the Moon and the kind of weather |
+| `hooks/place.ts` | Reads place names, coordinates and search results |
 | `hooks/palette.ts` | Picks the colours |
 | `hooks/scenes.ts` | Draws the sky as one SVG |
 | `hooks/make-colors.js` | Copied from Claude Code's plugin-authoring skill. Leave it as it is |

@@ -179,6 +179,7 @@ export const liveCondition = (reading: Reading | undefined, now: number): Condit
 export type Command =
   | { kind: 'status' | 'auto' | 'off' }
   | { kind: 'preview'; phase: Phase | null; condition: Condition | null }
+  | { kind: 'place'; query: string }
   | { kind: 'unknown'; word: string }
 
 const PHASES: Record<string, Phase> = {
@@ -200,6 +201,10 @@ const CONDITIONS: Record<string, Condition> = {
 }
 
 export function parseCommand(args: string): Command {
+  // A place keeps its spelling, and may hold a word such as "day".
+  const named = /^\s*place(?:\s+([\s\S]*))?$/i.exec(args)
+
+  if (named !== null) return { kind: 'place', query: (named[1] ?? '').trim().slice(0, 100) }
   const words = args.toLowerCase().split(/[\s,+]+/).filter(Boolean)
 
   if (words.length === 0) return { kind: 'status' }

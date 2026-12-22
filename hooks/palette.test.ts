@@ -9,7 +9,7 @@ export const CONDITIONS: Condition[] = ['clear', 'partly', 'cloud', 'rain', 'sto
 for (const [season, start] of [['winter', Date.UTC(2026, 11, 21)], ['summer', Date.UTC(2026, 5, 21)]] as const) {
   test(`every condition paints and reads well at every slot of a ${season} day`, async () => {
     for (let slot = 0; slot < 96; slot++) {
-      const blend = blendOf(sunAt(start + slot * SLOT, 31.9, 35))
+      const blend = blendOf(sunAt(start + slot * SLOT, 30, 31.2))
       for (const condition of CONDITIONS) {
         const palette = paletteOf(blend, condition)
         for (const surface of palette.surfaces) {

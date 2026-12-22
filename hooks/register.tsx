@@ -3,6 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Look, Mode, Moment } from '../types'
 import { paletteOf, themeOf } from './palette'
+import { UNSET, isPlace, parseCoordinates, parseSearch, searchUrl } from './place'
+import type { Place } from './place'
 import { GLASS, sceneOf } from './scenes'
 import {
   MINUTE, SUN_OF, blendOf, conditionOf, isFresh, isReading, liveCondition, moonAt, parseCommand, parseReading, phaseOf, slotOf, sunAt,
@@ -20,15 +22,11 @@ const look = atom({ plugin: 'sky-theme', key: 'look' } as const, null, { shape: 
 
 const HELP =
   'Try /sky dusk rain. Times: dawn, day, dusk, night. Weather: clear, partly, cloud, rain, storm, fog, dust, snow. ' +
-  '/sky auto follows the live weather, and /sky off turns the theme off.'
+  '/sky auto follows the live weather, and /sky off turns the theme off. /sky place Berlin sets where the sky is for.'
 
 const WORDS = {
   clear: 'clear', partly: 'partly cloudy', cloud: 'overcast', rain: 'rain', storm: 'storm', fog: 'fog', dust: 'dust haze', snow: 'snow',
 } as const
-
-/** One decimal place is about 10 km: the most that ever leaves this machine. */
-const rounded = (value: unknown, limit: number) =>
-  Math.round(Math.max(-limit, Math.min(limit, Number(value) || 0)) * 10) / 10
 
 const agoOf = (ms: number) => {
   const minutes = Math.max(0, Math.round(ms / MINUTE))
@@ -40,25 +38,21 @@ const agoOf = (ms: number) => {
   return `${hours} hour${hours === 1 ? '' : 's'} ago`
 }
 
-type Here = {
-  name: string
-  latitude: number
-  longitude: number
-  place: string
-  weatherUrl: string
-  airUrl: string
-}
+type Here = Place & { isSet: boolean; key: string; weatherUrl: string; airUrl: string }
 
-const hereOf = (options: Readonly<Record<string, unknown>>): Here => {
-  const latitude = rounded(options.latitude, 90)
-  const longitude = rounded(options.longitude, 180)
-  const query = `latitude=${latitude}&longitude=${longitude}`
+const PLACE = 'place'
+
+/** Read each time, so a place set in one session reaches the others at their next look. */
+const hereOf = async ($: EngineInterface): Promise<Here> => {
+  const saved: unknown = await $.store.get(PLACE)
+  const isSet = isPlace(saved)
+  const place = isSet ? saved : UNSET
+  const query = `latitude=${place.latitude}&longitude=${place.longitude}`
 
   return {
-    name: String(options.place ?? '') || 'Here',
-    latitude,
-    longitude,
-    place: `${latitude},${longitude}`,
+    ...place,
+    isSet,
+    key: `${place.latitude},${place.longitude}`,
     weatherUrl: `https://api.open-meteo.com/v1/forecast?${query}&current=weather_code,cloud_cover,visibility`,
     airUrl: `https://air-quality-api.open-meteo.com/v1/air-quality?${query}&current=dust`,
   }
@@ -67,11 +61,24 @@ const hereOf = (options: Readonly<Record<string, unknown>>): Here => {
 const stored = async ($: EngineInterface, here: Here): Promise<Reading | undefined> => {
   const reading: unknown = await $.store.get('reading')
 
-  return isReading(reading) && reading.place === here.place ? reading : undefined
+  return isReading(reading) && reading.place === here.key ? reading : undefined
+}
+
+const textOf = async ($: EngineInterface, url: string) => {
+  try {
+    const answer = await $.http.fetch(url, { timeoutMs: 15_000 })
+
+    return answer.ok ? answer.text : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Asks for the weather when the shared reading is old. One session asks for all of them. */
 const refresh = async ($: EngineInterface, here: Here) => {
+  if (!here.isSet) {
+    return
+  }
   const now = await $.clock.now()
   const reading = await stored($, here)
 
@@ -80,24 +87,18 @@ const refresh = async ($: EngineInterface, here: Here) => {
   }
   const claim = await $.store.get('claim', { isVersioned: true })
 
-  if (typeof claim.value === 'number' && Math.abs(now - claim.value) < TICK - MINUTE) {
+  const held = claim.value as { at?: unknown; key?: unknown } | null | undefined
+
+  // A claim for somewhere else says nothing of here.
+  if (held?.key === here.key && typeof held.at === 'number' && Math.abs(now - held.at) < TICK - MINUTE) {
     return
   }
   // Only the session whose write lands goes on, so several waking together ask once.
-  if (!(await $.store.set('claim', now, { ifVersion: claim.version })).isSet) {
+  if (!(await $.store.set('claim', { at: now, key: here.key }, { ifVersion: claim.version })).isSet) {
     return
   }
-  const textOf = async (url: string) => {
-    try {
-      const answer = await $.http.fetch(url, { timeoutMs: 15_000 })
-
-      return answer.ok ? answer.text : undefined
-    } catch {
-      return undefined
-    }
-  }
-  const [weather, air] = await Promise.all([textOf(here.weatherUrl), textOf(here.airUrl)])
-  const fresh = parseReading(weather, air, now, here.place)
+  const [weather, air] = await Promise.all([textOf($, here.weatherUrl), textOf($, here.airUrl)])
+  const fresh = parseReading(weather, air, now, here.key)
 
   if (fresh !== undefined) {
     await $.store.set('reading', fresh)
@@ -142,11 +143,13 @@ const paint = async ($: EngineInterface, here: Here, isSudden: boolean): Promise
   return set.isDrawn ? undefined : set.reason
 }
 
-const tick = async ($: EngineInterface, here: Here) => {
+const tick = async ($: EngineInterface) => {
   try {
     if ((await read($, mode)).kind === 'off') {
       return
     }
+    const here = await hereOf($)
+
     await refresh($, here)
     await paint($, here, false)
   } catch (error) {
@@ -166,6 +169,9 @@ const describe = async ($: EngineInterface, here: Here): Promise<string> => {
   if (current.kind === 'preview') {
     return `Preview: ${showing}. /sky auto goes back to the live weather.`
   }
+  if (!here.isSet) {
+    return `No place is set, so this is the daylight in ${here.name} with no weather: ${showing}. Set yours with /sky place, such as /sky place Berlin.`
+  }
   const now = await $.clock.now()
   const reading = await stored($, here)
 
@@ -179,19 +185,59 @@ const describe = async ($: EngineInterface, here: Here): Promise<string> => {
     : `${here.name}: ${showing}. ${checked} (${WORDS[conditionOf(reading)]}), which is too old to show.`
 }
 
-export const register: Register = (on, options) => {
-  const here = hereOf(options)
+/** Sets the place, and says what came of it. */
+const setPlace = async ($: EngineInterface, query: string): Promise<string> => {
+  if (query === '') {
+    const here = await hereOf($)
 
+    return `${here.isSet ? `The sky is for ${here.name}.` : 'No place is set.'} Try /sky place Berlin, or coordinates such as /sky place 52.5, 13.4.`
+  }
+  const typed = parseCoordinates(query)
+
+  if (typed === 'bad') {
+    return 'Those coordinates are off the map. Latitude comes first, from -90 to 90, then longitude, from -180 to 180.'
+  }
+  let place = typed
+  let label = typed?.name ?? ''
+  let others: string[] = []
+
+  if (place === undefined) {
+    const text = await textOf($, searchUrl(query))
+    const found = text === undefined ? undefined : parseSearch(text)
+
+    if (found === undefined) {
+      return "The place search didn't answer, so nothing changed. Try again, or give coordinates such as /sky place 52.5, 13.4."
+    }
+    if (found === null) {
+      return `No place called "${query}" was found, so nothing changed. Try its English name, or add the region or country.`
+    }
+    ;({ place, label, others } = found)
+  }
+  await $.store.set(PLACE, place)
+  // A preview would hide the change; a theme turned off stays off.
+  await update($, mode, current => (current.kind === 'off' ? current : AUTO))
+  const here = await hereOf($)
+
+  if ((await read($, mode)).kind !== 'off') {
+    await refresh($, here)
+    await paint($, here, true)
+  }
+  const more = others.length === 0 ? '' : ` If you meant another, try ${others.map(other => `/sky place ${other}`).join(' or ')}.`
+
+  return `Place set to ${label}.${more}\n${await describe($, here)}`
+}
+
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'sky',
-      description: 'Show, preview or turn off the weather theme',
-      argumentHint: '[dusk rain | auto | off]',
+      description: 'Show, preview, place or turn off the weather theme',
+      argumentHint: '[dusk rain | place Berlin | auto | off]',
     })
     // From the stored reading, so a session never waits on the network.
-    await paint($, here, true)
-    $.clock.after(500, () => void tick($, here))
-    $.clock.every(TICK, () => void tick($, here))
+    await paint($, await hereOf($), true)
+    $.clock.after(500, () => void tick($))
+    $.clock.every(TICK, () => void tick($))
 
     return next(e)
   })
@@ -203,6 +249,11 @@ export const register: Register = (on, options) => {
     if (asked.kind === 'unknown') {
       return say(`"${asked.word.slice(0, 40)}" isn't a time or weather I know. ${HELP}`)
     }
+    if (asked.kind === 'place') {
+      return say(await setPlace($, asked.query))
+    }
+    const here = await hereOf($)
+
     if (asked.kind === 'status') {
       return say(`${await describe($, here)}\n${HELP}`)
     }

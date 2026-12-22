@@ -54,7 +54,7 @@ const sunIn = (svg: string) => {
 test('the line-art sun stays in the right margin, high at noon, on a winter day and a summer one', async () => {
   for (const [month, day] of [[11, 22], [5, 21]] as const) {
     const at = (hour: number) =>
-      sunIn(sceneOf({ now: { sun: sunAt(Date.UTC(2026, month, day, hour), 31.9, 35), moon: MOON, condition: 'clear' }, before: null, at: 0 }))
+      sunIn(sceneOf({ now: { sun: sunAt(Date.UTC(2026, month, day, hour), 30, 31.2), moon: MOON, condition: 'clear' }, before: null, at: 0 }))
     const seen = [6, 8, 10, 12, 14].map(at)
     for (const place of seen) expect(place !== null).toBe(true)
     const xs = seen.map(place => place!.x)
