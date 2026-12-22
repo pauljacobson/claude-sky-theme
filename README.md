@@ -30,6 +30,8 @@ A dark theme for Claude Desktop with a quiet, moving sky behind the chat. It fol
 
 Times: `dawn`, `day`, `dusk`, `night`. Weather: `clear`, `partly`, `cloud`, `rain`, `storm`, `fog`, `dust`, `snow`. Some everyday words work too, such as `sunset`, `overcast` and `partly cloudy`.
 
+See [COMMANDS.md](COMMANDS.md) for the full guide, with examples, every word that works, and what to do when something goes wrong.
+
 ## Setting your place
 
 Run `/sky place` with the name of your town. It is remembered for every session, and other open sessions follow within about five minutes.
